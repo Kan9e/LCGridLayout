@@ -1,107 +1,71 @@
 # LCGridLayout
 
-> **本仓库是 [Kan9e/LCGridLayout](https://github.com/Kan9e/LCGridLayout) 的二次开发分支（fork）。**
-> 自 2026-11-08 起由 [@vaeann](https://github.com/vaeann) 维护，按 **AGPL-3.0** 分发。
-> 与上游的差异见 [docs/FORK.md](docs/FORK.md)；要改代码先看 [docs/DEVELOPING.md](docs/DEVELOPING.md)。
-> 下载用[本仓库的 Releases](https://github.com/vaeann/LCGridLayout/releases)，上游原版在[上游仓库](https://github.com/Kan9e/LCGridLayout/releases)。
+> 基于 [vaeann/LCGridLayout](https://github.com/vaeann/LCGridLayout) 的 `v0.0.2-beta02`（`c13f20e`）继续开发；原始项目为 [Kan9e/LCGridLayout](https://github.com/Kan9e/LCGridLayout)。保留两者署名，按 **AGPL-3.0** 分发，见 [LICENSE](LICENSE) 与 [NOTICE.md](NOTICE.md)。
 
-给 **LiveContainer 3.8.0 及以上**（含 3.8.2 / 3.8.11 等 nightly）的宿主侧 UI 插件：把“我的应用”列表换成桌面式图标网格。
+当前版本 **0.0.6**。安装文件与对应源码见 [GitHub Releases](https://github.com/Kan9e/LCGridLayout/releases/tag/v0.0.6)。插件用于 LiveContainer 3.8.0+、iOS 15+、arm64；版本门禁通过不等于所有宿主版本均已验证。
 
-**下载**：[Releases](https://github.com/vaeann/LCGridLayout/releases) · **许可**：[AGPL-3.0](LICENSE) · **构建**：本仓库改由 GitHub Actions 出包，见[构建](#构建)
+## 本次改动
 
-## 功能
+- **启动图标一致性（0.0.6）**：移除「原始包 PNG → 主题图标」的两阶段显示；缓存命中时首帧直接使用最终图，不重复生成或重设图片。增加进程共享内存缓存与插件自己的最终 PNG 磁盘缓存，按应用身份、版本/资源指纹、有效深浅色、尺度及 LC/iOS 渲染环境隔离。
+- **首次加载与主题变化**：首次安装、应用更新或缓存被系统清理时，仍需按显示需求逐项生成；新单元格先显示中性占位，再过渡到最终图。切换主题时保留已有图直到新图就绪；未确定外观时不默认按白天生成。此修复针对代码中的变图路径，用户所见黑/白边的具体像素原因与实际改善仍待真机验收。
 
-- 4 / 5 列切换，图标名称可显示或隐藏
-- 搜索应用、下拉刷新
-- **长按图标**（0.3 秒，带触感）：
-  - 按住后**移动** → 直接拖动排序，松手保存；顺序会持久化，原生列表若已选自定义排序也会同步
-  - 按住后**保持不动约 0.35 秒** → 不用松手，菜单就会弹出（隐藏 / 卸载）
-  - 长按后**很快松手** → 同样弹出菜单
-- **底部计数条**：显示“共 N 个 App”；连续点 3 次（与原生一致）并通过面容/密码认证后，隐藏应用会出现在网格末尾，重启 LiveContainer 自动上锁
-- 加锁应用显示锁标，点按后仍由 LiveContainer 弹原生解锁
-- 自定义背景：从系统相册选图（`PHPicker`，不需要相册权限），最长边压到 2200px 的 JPEG 存在插件自己的目录，重启保留，可随时移除
-- **右下角一个悬浮按钮，两种手势**：点一下切布局（图标显示目标模式——网格时是列表图标，原生时是宫格图标），**长按**打开网格设置面板
-- 原生模式下长按只给「切换到宫格布局」+ 取消（网格设置在那种状态下改也看不见）
-- 顶部与原生一致：`App` 大标题（34pt 粗体、左 16pt）+ 默认收起的搜索栏，下拉才展开
-- 网格模式下 LiveContainer 自己的搜索框会被隐藏，双击顶部空白也不会把它叫出来
-- **顶部工具栏已移除**：原来「恢复原生 / 网格设置」那一行连同 40pt 占位一起删掉，网格紧贴导航栏
-- 两个按钮都夹在 tab bar 上方 14pt，不会压住标签栏
-- 图标点击走 `livecontainer-launch?bundle-name=<文件夹名>`，加锁、JIT、容器选择仍由 LiveContainer 原生逻辑处理
+保留 0.0.5 的多空间功能：
 
-## 环境要求
+- **左右多空间（0.0.5）**：保留主空间，左、右各最多 2 个附加空间，共最多 5 个。左右滑动翻页，底部房屋图案代表主空间，圆点可点选。初次升级把原有应用及顺序保留在主空间，冷启动回主空间；每个空间可上下滚动。
+- **跨空间拖动**：长按图标并移动，靠近左/右 28pt 边缘停留约 0.55 秒，自动进入相邻空间；最外侧未达到上限时自动创建。持续停留可以继续翻页，达到左右上限后不再创建。松手时在目标空间落位；附加空间实际没有应用时自动删除，主空间始终保留。拖动取消、切后台、切模式/标签或改变布局尺寸时恢复拖前布局。
+- **空间持久化与搜索**：应用归属与各页顺序保存；搜索覆盖全部已解锁可见应用，搜索结果中禁止拖动，清空后回到原空间。新安装应用放主空间；隐藏应用保留空间归属，不因未解锁而误删空间。卸载后刷新会清理空空间。
 
-- LiveContainer **3.8.0 及以上**（3.8.0 / 3.8.2 / 3.8.11 / 3.9.x 均按同一套 API 适配；低于 3.8.0 会直接退出，不会乱盖 UI）
-- iOS 15+，arm64
-- 已导入 JIT-Less 证书（用于给 dylib 重签）
+以下功能沿用 0.0.3 / 0.0.4：
 
-## 安装（摘要）
+- **图标大小**：手机默认 64pt、iPad 默认 76pt，采用主屏幕图标比例。设置提供 75%–125% 滑条，100% 位于正中并带吸附；受屏幕宽度/列数限制时自动缩小以避免重叠。手机默认是对旧 60pt 上限的适度放大，不宣称与所有 iOS 主屏幕配置逐像素相同。
+- **三击解锁**：底部计数文字的点击区域至少 44pt，高度随字体增长。相邻两次点击可间隔 0.65 秒；第三次直接请求面容/密码认证，取消可重试。隔离导航双击守卫，认证期间不会重复弹出。解锁仅本次进程有效，页面重建后仍保留，重启自动上锁。
+- **外观**：设置可选「跟随系统 / 保留白天 / 保留夜间」，即时生效并保存，作用于网格及插件弹出的界面；原生列表仍遵循宿主设置。
+- **触觉反馈重做**：使用保留的 Core Haptics 引擎播放短震，异步启动、空闲自动停机，中断后可重启；接口失败时尝试绑定当前视图的 UIKit 触感。设置新增「测试短震 / 系统触感」独立测试和错误日志。没有改变宿主音频会话类别。API 接受请求不代表物理振动，0.0.5 尚未真机验证。
+- **单个应用定制**：长按图标菜单提供「修改名称 / 更换图标」，有定制时显示「恢复原名称 / 恢复原图标」。同步网格和 LiveContainer 原生列表的显示，不改应用包或启动标识；网格搜索同时支持原名与自定义名称，原生搜索使用新名称。原生旧页面可能需彻底退出重开才能刷新。相册图片居中裁成 512px PNG，取消选图不改变已有设置。
+- **每次冷启动进入网格**：原生/网格切换仅在当前进程记忆，旧的持久化模式键会移除。
 
-1. LiveContainer → **Tweaks** → 全局根目录 → **Import Tweak** 导入 `LCGridLayout_v24.dylib`
-2. 点 Tweaks 页的签名按钮，用当前证书重签
-3. Settings 底部连点版本号 5 次 → Developer Settings → 打开 **Load Tweaks to LiveContainer Itself**
-4. 完全退出 LiveContainer，重新打开
+## 保留的功能
 
-细节、排错、回退和删除见 [docs/INSTALL.md](docs/INSTALL.md)。
+4/5 列、名称显隐、下拉展开搜索、下拉刷新、拖动排序、隐藏和卸载、背景图片、运行状态角标及可用时的微珠窗口联动。
 
-## 回退与删除
+右下角悬浮按钮：点按切换布局，长按打开设置。图标长按 0.3 秒识别后，移动进入拖动；停留约 0.35 秒或提前松手打开菜单。搜索结果内禁止拖动。
 
-1. 网格右下角点「原生布局」
-2. 关掉 Developer Settings 里的宿主注入开关并重启，插件不再加载
-3. 把 dylib 改名成 `*.disabled`（上游 TweakLoader 会跳过）或直接在 Tweaks 页删除
-4. 可选：删除 `Library/Logs/LCGridLayout.log` 与 `Library/Application Support/LCGridLayout/`
-
-全程不需要修改 IPA。
-
-## 技术说明
-
-- **挂载方式**：在宿主的“我的应用”页上 `addChildViewController` 叠一层铺满宿主视图的覆盖层（`hitTest` 穿透），内容按安全区排版；标签栏毛玻璃下方也由覆盖层挡住。
-- **最小侵入**：只交换 `UIViewController` 的 `viewWillAppear:` / `viewDidLayoutSubviews` 两个外观回调用于提前挂载；不抢 key window、不改宿主的任何方法实现，因此能和 LCFloatingMenu 这类插件共存（这是对上游「完全不 hook」原则的刻意偏离，仅限这两个回调）。
-- **发现宿主**：外观回调在首帧合成前挂载覆盖层，冷启动实测 0–3 ms；0.1s 轮询保留为兜底（SwiftUI 重建页面、页面不经 `viewWillAppear:` 的情况）。
-- **图标**：首帧直接读 `.app` 内的 `AppIcon*.png`，之后用宿主自己的 `generateIconForBundleURL:style:hasBorder:` 逐个替换为主题图标，不阻塞主线程。
-- **日志**：`Library/Logs/LCGridLayout.log`，上限 128 KB，超出重写；设置里可一键导出。
-
-## 当前状态
-
-- v9 已在 LiveContainer 3.8.0 / iPhone（iOS 26）实测：冷启动挂载约 28–34 ms、切标签无闪烁、自定义背景持久化、图标启动正常
-- v10 起版本门禁改为「>= 3.8.0」；v11 增长按菜单与拖动排序，v12 加隐藏应用解锁，待真机验证
-- 未验证：iPad / 横屏、多任务并发、其他 iOS 版本、LiveContainer 3.8.0 之外的其他版本
-
-## 构建
-
-> **本仓库的常规路径是 GitHub Actions**：Actions → **Build dylib** → Run workflow。
-> 产物在 artifact 里；勾选 `create_release` 会同时发 Release。Windows 上不需要装 Xcode。
-> 下面的本地脚本只在装有完整 Xcode 的 macOS 上可用。
+## 安装与构建
 
 ```bash
-bash scripts/build.sh    # 产物 dist/LCGridLayout_v<N>.dylib，完整日志 logs/build.log
+python3 scripts/lint.py
+python3 scripts/test_regressions.py  # Foundation 逻辑及原生 getter 测试替身
+python3 scripts/test_haptics.py      # 触觉控制器状态测试替身，无硬件
+python3 scripts/test_spaces.py       # 空间模型、跨页移动、取消和持久化
+python3 scripts/test_icon_cache.py   # 真实 PNG 缓存及提取的显示/生成逻辑
+bash scripts/build.sh
 ```
 
-脚本要求完整 Xcode（`/Applications/Xcode.app`）及其 iPhoneOS SDK，只在编译、签名校验、Mach-O 平台/架构/依赖检查全部通过后才复制产物；任一步失败即退出。
+必须看到 **BUILD VERIFIED**。输出 `dist/LCGridLayout_v0.0.6.dylib`，日志在 `logs/build.log`。只使用系统框架，默认 ad hoc 签名。
 
-## 版本与文件命名
+设备上先移除旧的 `LCGridLayout*`，再导入全局 Tweaks，使用 LC 当前证书重签，开启 Load Tweaks to LiveContainer Itself，完全退出重开。详见 [安装说明](docs/INSTALL.md)。
 
-`VERSION` 文件里的序号决定产物文件名：`scripts/build.sh` 生成 `dist/LCGridLayout_v<N>.dylib`，并把 `dist/LCGridLayout.dylib` 更新为指向最新版的符号链接。运行日志会打印实际加载的文件名：
+## 实现与验证边界
 
-```
-Host gate passed: LiveContainer 3.8.11 (>= 3.8.0); LCGridLayout_v10.dylib loaded; no method hooks installed
-```
+- 保留分支现有的提前挂载、同步布局与标签切换 hook；新增经过方法签名检查的 LCAppInfo.displayName / iconIsDarkIcon: 两个 getter hook。接口不匹配则降级为仅网格定制；不修改/重签/重打包宿主 IPA。
+- 主题图标仍在主队列生成：仅为需要显示的单元格排队，每次完成后至少让出 16ms，再处理下一项。避免一次预取全部图标，缓存成本目标上限 32MB（NSCache 可提前淘汰），旧主题/旧定制的回调不会覆盖新图标。
+- 最终图缓存位于 `Library/Caches/LCGridLayout/RenderedIcons-v1/`，后台原子写入并清理至最多 512 个 PNG / 64MiB；只管理本插件的平面目录。首屏仅按需读取有界 PNG，不同步生成全库，不推迟网格挂载；真实启动耗时待测。不复用 LC 自己的 `LCAppIconLight/Dark.png`，以免混入不同边框参数。
+- 名称与图标映射保存在 `LCGridLayout.customizations`，按本地/共享、bundle id 和应用文件夹区分；图标保存在插件的 `Library/Application Support/LCGridLayout/Icons/`。
+- 已有的原生 URL 启动、隐藏/卸载和微珠接口依赖继续保留。隐藏/卸载后原生列表可能需要重启才能刷新；严格隐藏设置会影响隐藏应用的 URL 启动。
+- 多空间采用分页 UIScrollView + 各页 UICollectionView，不新增 hook；只有进入视野的空间提供单元格，避免冷启动加载全部空间图标。拖动快照跟随触摸，重排/自动滚动限频 20Hz；松手才持久化，取消不会写入临时空页。
+- 当前构建和本地逻辑测试不能证明 UI、跨页拖动、Face ID、振动、共存或冷启动性能。用户反馈 0.0.3 除振动外满足要求；0.0.6 真机结果仍待测，见 [验收清单](docs/TESTING.md)。历史版本的实测记录不代表本版本已通过。
 
-装到设备时 Tweaks 里只能保留一个 `LCGridLayout*`：多个副本会被同时加载。
+## 原生同步的范围
 
-## 已知限制
+- 安装 0.0.6 后沿用已有定制；长按的修改/恢复会同时用于网格和原生读取入口。停用插件并重启后原生恢复原名、原图，插件偏好可保留以便再次启用。
+- 原生已有页面、名称排序和缓存颜色可能需要重启刷新。本插件不强制重建宿主 SwiftUI 模型。原生使用名称的位置（例如设置标题、多任务窗口标题、部分 JIT 提示）也可能显示新名。
+- 不修改 Info.plist、Assets.car、LC 原图缓存文件，不改 bundle id、应用文件夹或数据容器，不因改名/换图标触发应用重签。不自动修改 iOS 桌面上已有的快捷方式，也不替换宿主的「导出图标/生成快捷方式」图片生成接口。
+- 为避免 LC 部分 JIT URL 直接插入名称造成参数错误，新名称禁止 `& # % ? =` 和控制字符。0.0.3 已存含这些字符的名称仍在网格显示；原生回退原名，重新编辑后可同步。
+- LC 更新或其他插件改写同一 getter 可能影响兼容性；共享应用的定制保存在当前 LC 的偏好内，不自动同步到另一份 LC。应用被卸载重装、更名文件夹或改变 bundle id 后可能需要重新定制。
 
-- 依赖 LiveContainer 3.8.x 的界面结构（标题、Tab、TweakLoader 行为）；更大版本变动时可能需要跟进
-- 全局 Tweaks 只有 1 个条目时，3.8.0 上游的 `TweakLoader` 会跳过加载，需要至少两个条目
-- ad hoc 签名无效，必须在 LiveContainer 内用当前证书重签
-- iPad / 横屏下 4–5 列会明显留白（单元格宽度按屏宽均分）
-- `builtinSideStore` 这类虚拟应用没有 `.app` 文件夹，不会出现在网格
-- 网格按名称排序，不复用原生列表的自定义排序
-- 自定义背景固定叠 35% 黑色遮罩，暂不提供透明度调节
-- 隐藏 / 卸载是直接改文件，LiveContainer 的内存模型不会立刻更新；操作后建议完全退出重开一次
-- 卸载不会清理钥匙串里的旧条目（原生卸载会，我们无法调用该 Swift 接口）
-- 卸载只对非共享应用开放；共享应用请在原生列表操作
-- 多任务里正在运行的应用不建议卸载，先关闭再操作
-- 要从网格启动隐藏应用，需要关闭 LiveContainer 的「严格隐藏」：该模式下 LC 的 URL 启动不会查找隐藏列表（原生列表能启动，是因为它直接调用内存模型，插件调不到）。关闭后 LC 仍会用 Face ID 保护隐藏应用
+## 开发记录
+
+[开发说明](docs/DEVELOPING.md) · [相对上游的修改记录](docs/FORK.md)
 
 ## 变更记录
 

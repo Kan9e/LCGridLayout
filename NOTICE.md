@@ -14,18 +14,20 @@
 `LICENSE` 保持 AGPL-3.0 原文，未做任何修改。本仓库对原始作品的改动见
 [docs/FORK.md](docs/FORK.md)（AGPL-3.0 第 5(a) 条要求的修改标注与日期）。
 
-## 上游声明
+## 本地修改说明
 
-上游 README 明确：本插件依赖 LiveContainer 3.8.x 的界面结构，不 hook 任何方法、
-不修改 IPA。这些约束在本仓库同样成立，二次开发时请勿破坏（否则与 LCFloatingMenu
-这类插件共存的能力会消失）。
+2026-11-23 的 0.0.3 / 0.0.4 / 0.0.5 基于 vaeann 的 c13f20e 继续实现用户要求，改动见 docs/FORK.md。没有向原作者仓库提交或发布此本地版本。
+
+2026-11-29 的 0.0.6 在 0.0.5 上修复网格启动时先显示原始 PNG、再替换主题图标的路径，并增加最终图标缓存、外观校验和过期请求保护。真机显示与性能尚待验收。
+
+原版 v24 不 hook；vaeann 分支已引入 UIKit 外观回调与 SwiftUI 标签切换 hook。0.0.4 保留已有 hook，新增两个经过接口检查的 LCAppInfo getter hook 用于原生显示同步，不修改原始 IPA。插件共存仍需真机验收，不能仅凭源码保证。
 
 ## 第三方组件
 
 本插件不引入任何第三方库。编译时只链接系统框架：
 
 ```
-Foundation  UIKit  QuartzCore  CoreGraphics  PhotosUI  LocalAuthentication
+Foundation  UIKit  QuartzCore  CoreGraphics  PhotosUI  LocalAuthentication  CoreHaptics  ImageIO
 ```
 
 `scripts/verify_macho.py` 会校验产物只依赖 `/usr/lib/` 与

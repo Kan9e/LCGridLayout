@@ -1,280 +1,104 @@
-# 二次开发指南
+# LCGridLayout 0.0.6 开发说明
 
-面向要改 `Sources/LCGridLayout.m` 的人。读完这页你应该知道：**一个功能该改哪个函数、
-改完怎么验证、哪些东西不能碰。**
+当前基于 vaeann `c13f20e` / `v0.0.2-beta02`。历史方案与改动记录见 [FORK.md](FORK.md)。
 
----
-
-## 0. 一句话架构
-
-插件被 LiveContainer 宿主 dlopen 后，交换 `UIViewController` 的 `viewWillAppear:` /
-`viewDidLayoutSubviews` 两个外观回调，在首帧合成前
-`addChildViewController` 挂一层**铺满宿主视图**的覆盖层（`hitTest` 穿透）；
-0.1s 轮询只作兜底。覆盖层自己画网格、读文件系统拿应用列表、调宿主的图标接口补图标。
-**不抢 key window、不改宿主方法实现、不改 IPA。**
-
----
-
-## 1. 编译与部署回路
-
-Windows 上没有 Xcode，编译只能交给 CI：
-
-```
-改代码 → python scripts/lint.py → git push
-      → Actions「Build dylib」自动跑（约 2-4 分钟）
-      → 下载 artifact 里的 LCGridLayout_vNN.dylib
-      → LiveContainer → Tweaks → Import Tweak → 重签 → 完全退出重开
-```
-
-- 手动发版：Actions → **Build dylib** → Run workflow（勾 `create_release` 会发 Release）
-- 本地有 Mac 时也能直接 `bash scripts/build.sh`，产物在 `dist/`
-- 想看编译错误细节：artifact 里带 `logs/build.log`
-
-**每次改完必须 bump `VERSION`。** 它决定产物文件名，也决定日志里打印的
-"loaded" 名字——不 bump 你就分不清设备上跑的是哪一版。Tweaks 里**只能保留一个**
-`LCGridLayout*`，多个副本会被同时加载。
-
-### 本机网络（会卡住 push）
-
-`github.com:443` 直连经常不通，但 `api.github.com` 通常正常。这台机器走局域网代理
-`192.168.8.122:6152`（HTTP），SOCKS5 在 `:6153`。git 默认不读系统代理设置，所以要显式给：
+## 构建与验收
 
 ```bash
-git -c http.proxy=http://192.168.8.122:6152 push origin main
+python3 scripts/lint.py
+python3 scripts/test_regressions.py
+python3 scripts/test_haptics.py
+python3 scripts/test_spaces.py
+python3 scripts/test_icon_cache.py
+bash scripts/build.sh
 ```
 
-代理端口变了就改这个值。`curl` 同理加 `--proxy http://192.168.8.122:6152`。
+BUILD VERIFIED 才算构建通过；每次对外发布递增 VERSION，保留已有版本产物。没有真机结果不得声称 UI、Face ID、振动或冷启动性能通过。设备清单见 TESTING.md。
 
-彻底连不上时还有一条路：用 GitHub **Contents API** 单文件提交（需要 token 的
-`workflow` scope），拿 `contents/<path>` 的 `sha` 后 PUT base64 内容即可——绕开 git 传输。
+## 结构与边界
 
----
+继续保持单文件 Objective-C：C 工具函数、LGHaptics、LGEntry、LGPassView、LGCell、LGGridController 和 LGSheetController。不引入第三方依赖，不改宿主 IPA。
 
-## 2. 加载链路（按执行顺序）
+已有 hook：UIViewController 的 viewWillAppear:/viewDidLayoutSubviews；SwiftUI.UIKitTabBarController 的两个 selected setter。0.0.4 新增 LCAppInfo.displayName / iconIsDarkIcon: 两个经过参数数量和类型检查的 getter hook；链式保留原 IMP，缺接口时只降级原生同步。宿主门禁仍 >= 3.8.0，未知界面不得任意覆盖；LGPassView 命中自身时继续穿透。
 
-```
-__attribute__((constructor)) LGInitialize            ← dylib 被 dlopen 时
-  └─ LGHost()                                        门禁：是不是宿主、版本够不够
-       ├─ NSUserDefaults 有 isLiveProcess / lcGuestAppId → 是来宾进程，退出
-       ├─ lcMainBundle 版本 < 3.8.0 → 退出
-       └─ NSClassFromString(@"LCUtils") 存在 → 通过
-  └─ dispatch_async(main)                            注册默认值、打日志
-       ├─ NSTimer 0.1s  → LGTick()                   稳态轮询
-       └─ NSTimer 0.03s → LGTick()                   前 1.2s 的启动 burst，之后自毁
-```
+构造函数同步准备状态并安装回调，LGMountOverlay 在页面首帧前尽早挂载并同步布局；0.1 秒轮询和 16ms/1.6 秒启动 burst 兜底。不要把“挂载日志耗时”当作屏幕可交互的端到端启动耗时。
 
-`LGTick()` 是心脏，每次做四件事：
+## 主要入口
 
-1. 遍历所有 `UIWindowScene` 的 `UIWindow`（只认 `UIWindowLevelNormal`）
-2. `LGFindList()` 从 `rootViewController` 往下找目标页：`UITabBarController` 取 selected →
-   `UINavigationController` 要求**栈里只有 1 个 VC**、是 `*HostingController`、
-   标题等于本地化的 `lc.appList.myApps`（或空）
-3. 没挂过就 `addChildViewController` + 4 条边约束铺满；挂过就 `bringSubviewToFront`
-4. 页面重新出现（`wasAway`）时 `refresh()` 重读应用列表
-
-> 为什么还要轮询：外观回调能覆盖冷启动和 tab 切换，但 SwiftUI 重建页面时宿主可能
-> 既不重走 `viewWillAppear:` 也不重走 `viewDidLayoutSubviews`，轮询是兜底。
-> beta11 之前只有轮询，靠 30ms 启动 burst 把"原生列表闪一帧"压到一个帧周期；
-> 现在是外观回调在首帧前挂载，实测 0–3 ms。
-
-**找错页面时的调试**：连续 6 秒没挂上，`LGDumpWindows()` 会把整棵 VC 树（只含类名和标题）
-写进日志。改 `LGFindList` 的判断条件前先看这份 dump。
-
----
-
-## 3. 模块地图
-
-| 区域 | 函数 / 类 | 职责 |
-|---|---|---|
-| 门禁 | `LGHost` / `LGVersionAtLeast` | 宿主识别、版本比较（数字语义，`3.8.11 > 3.8.2`） |
-| 日志 | `LGLog` / `LGLogPath` | 写 `Library/Logs/LCGridLayout.log`，超 128KB 重写（不写应用名/容器路径） |
-| 数据 | `LGReadApps` | 扫两个目录，产出 `NSArray<LGEntry *>` |
-| 状态判定 | `LGStateFor` / `LGEntryStateFor` | 一个应用是 OK / 隐藏 / 损坏，**唯一真源**，模糊即 fail-closed |
-| 顶部 | `titleLabel` / `searchRevealed` | 自绘「App」大标题（`UIFontTextStyleLargeTitle`）；搜索栏默认隐藏，`scrollViewDidScroll:` 下拉展开、上滑收起 |
-| 运行角标 | `LGRunningGuest` / `lgRefreshRunningBadges` | 每秒查一次容器占用；绿点＝运行中，红叉＝关闭（依赖 `LCOrbitMultitask`，没有就只显示绿点） |
-| 图标 | `LGFastIcon` / `requestIconForEntry` / `generateIconForEntry` | 先 bundle PNG 占位，再逐个换宿主主题图标 |
-| 单元格 | `LGCell` | 图标 + 名称 + 锁标；`layoutSubviews` 里算尺寸 |
-| 覆盖层 | `LGPassView` | `hitTest` 返回 nil，让触摸穿透到宿主 |
-| 主控 | `LGGridController` | 全部 UI、交互、持久化 |
-| 挂载 | `LGTick` / `LGFindList` / `LGDumpWindows` | 找页、挂载、置顶、诊断 |
-| 搜索压制 | `lgSuppressNativeSearch:` / `LGCollectSearchBars` | 网格模式把宿主 search bar 设为 `hidden` + 关交互，每 0.5s 复查一次（SwiftUI 会重建） |
-| 双击守卫 | `lgEnsureNavGuard` / `gestureRecognizer:shouldReceiveTouch:` | 在 `nav.view` 上吞掉导航区空白处的双击，避开按钮；否则 LC 的 searchable 会盖住整页 |
-
-### 主控里的分区
-
-| 区域 | 方法 | 说明 |
-|---|---|---|
-| 构建 | `loadView` | 一次性搭完 panel / 背景 / 工具条 / 搜索 / collection / footer |
-| 几何 | `viewDidLayoutSubviews` / `lgTopInset` / `lgSyncLayout` | 全部手算 frame，**不用 Auto Layout** |
-| 数据刷新 | `refresh` → `filter` | 重读列表 → 过滤 → reloadData |
-| 图标 | `cellForItemAtIndexPath` → `iconKeyForEntry` → `requestIconForEntry` | 缓存键 = 路径 + 深浅色 |
-| 启动 | `didSelectItemAtIndexPath` | 组 `livecontainer-launch?bundle-name=` URL 交给系统 |
-| 长按 | `handleLongPress` | 0.3s 起手，移动 >6pt 转拖动，不动 0.35s 弹菜单 |
-| 菜单 | `showActionsForEntry` / `showAlertTitle` / `presentAlert` | 隐藏 / 卸载 / 取消 |
-| 隐藏 | `hideEntry` | 写 `LCAppInfo.plist` 的 `isHidden` |
-| 卸载 | `containerFoldersForEntry` → `confirmUninstallEntry` → `askDeleteDataForEntry` → `performUninstallEntry` | 双重确认 + 可选删容器 |
-| 排序 | `saveOrder` / `moveItemAtIndexPath` | 存 folder 名数组；宿主已选 custom 时同步镜像 |
-| 解锁 | `footerTapped` / `setHiddenUnlocked` | 三击 → `LAContext` 认证 |
-| 设置 | `showSettings` + `LGSheetController` | 卡片式 sheet（medium/large detent）：分段控件管列数与间距，开关管名称，按钮管背景与日志 |
-| 悬浮按钮 | `switchButton` / `toggleMode` / `handleSwitchLongPress:` | 点按切布局（图标＝目标模式），长按 0.45s 开设置；`lgUpdateSwitchButton` 在 `applyMode` 里刷新图标 |
-| 设置入口 | `showSettings` / `LGSheetController` | 长按悬浮按钮 → 分组卡片面板；`nativeMode=YES` 时只渲染「切换到宫格布局」+ 取消 |
-| 布局切换 | `handleSheetAction:` 的 `SwitchMode` / `SwitchToGrid` | 从面板底部按钮触发，不再有独立的悬浮切换按钮。**不要试图改宿主 navigationItem——SwiftUI 自绘，塞进去不显示** |
-| 图标 | `LGFastIcon` / `requestIconForEntry:` / `lgShowIcon:animated:` | 先给 bundle 里的 PNG，再淡入宿主渲染的图标；`prefetchIcons` 在 refresh 后预取，占位是中性色块而不是 `app.fill` |
-| 启动 | `didSelectItemAtIndexPath:` → `lgLaunchEntry:` | `bundle-name` + `container-folder-name`（`LCDataUUID`，缺失时用 `LCContainers` 唯一项）。优先 `LCSharedUtils.launchToGuestAppWithURL:`，openURL 兜底；`lgContainerExists:` 先查容器目录，不存在就明说 |
-| 覆盖范围 | — | 网格只覆盖 `host.view`（= 搜索栏 + app 列表）。导航栏在 `nav.view` 上，天然不被覆盖 |
-| 背景 | `chooseBackground` / `applyBackground` / `removeBackground` | PHPicker，最长边压到 2200px 存 JPEG |
-
----
-
-## 4. 数据模型
-
-```objc
-@interface LGEntry : NSObject
-@property NSURL    *url;       // .app 目录
-@property NSString *name;      // CFBundleDisplayName ?: CFBundleName ?: 文件夹名
-@property NSString *folder;    // 目录名，启动 URL 用的就是它
-@property NSString *bundleId;
-@property BOOL      locked;    // LCAppInfo.plist 的 isLocked
-@property BOOL      shared;    // 来自 App Group 目录（共享应用）
-@property BOOL      hidden;
-@end
-```
-
-应用来源（两个根，按顺序扫）：
-
-1. `Documents/Applications/*.app` —— 本地应用
-2. `<AppGroup>/LiveContainer/Applications/*.app` —— 共享应用
-
-过滤规则（`LGReadApps` 里，**改这里要非常小心**）：
-
-- 同名文件夹出现在两个根 → 判为 ambiguous，**整个丢弃**（启动 URL 只认文件夹名，
-  有歧义就可能启动错的应用）
-- 没有 `Info.plist`，或有 `LCAppInfo.plist` 但读不出来 → damaged，丢弃
-- `isHidden`（两个 plist 任一处为真）→ 计数，未解锁时不进列表
-
-排序：先 `LCGridLayout.order` 里记录的 rank，未记录的按名称 `localizedStandardCompare`，
-隐藏应用永远排最后。
-
----
-
-## 5. 持久化
-
-全部走 `NSUserDefaults.standardUserDefaults`，不加密：
-
-| 键 | 类型 | 默认 | 含义 |
-|---|---|---|---|
-| `LCGridLayout.columns` | NSInteger | 4 | 列数，只接受 4 或 5 |
-| `LCGridLayout.showNames` | BOOL | YES | 是否显示应用名 |
-| `LCGridLayout.nativeList` | BOOL | NO | YES = 回原生列表（覆盖层 panel 隐藏） |
-| `LCGridLayout.compactTop` | BOOL | YES | 顶部间距紧凑（减掉大标题留白） |
-| `LCGridLayout.order` | NSArray\<NSString\*> | 无 | 拖动排序后的 folder 名顺序 |
-
-背景图不在 defaults 里：`Library/Application Support/LCGridLayout/background.jpg`。
-
-加新键时同时改 `LGInitialize` 里的 `registerDefaults:`，否则 `boolForKey:` 一律返回 NO。
-
----
-
-## 6. 布局（全手算，没有 Auto Layout）
-
-```
-panel       = view.bounds                    ← 铺满，盖住标签栏毛玻璃
-  backgroundView / dimView = panel.bounds    ← 背景图 + 35% 黑色遮罩
-  （导航栏与大标题在 host.view 之外，网格不覆盖）
-  search      = (4, top, w-8, 48)            ← 宿主有原生搜索框时隐藏
-  collection  = (0, top+headerHeight, w, 剩余高度)
-  footer      = 贴底，距标签栏 14pt
-```
-
-`headerHeight` = 48；检测到宿主原生搜索框时改用 8。v25 起顶部没有工具栏，
-网格直接贴着导航栏，不再留 40pt 的工具条空档。
-
-`top` 的来源：优先用 `navigationBar` 底边（`lgTopInset`），因为 `safeAreaInsets.top`
-包含大标题区域，直接用会留一大块空白。`compactTop` 再减 44pt。
-
-**大标题收起时不会触发 `viewDidLayoutSubviews`**（bounds 没变），所以 `LGTick` 每轮调
-`lgSyncLayout` 比较 `top` / safeArea / 原生搜索框位置，变了才 `setNeedsLayout`。
-
----
-
-## 7. 交互细节
-
-**长按**（`minimumPressDuration = 0.3`）：
-
-```
-按下 ──┬─ 移动 > 6pt ────────────→ beginInteractiveMovement（拖动排序）
-       ├─ 停住 0.35s ───────────→ 弹 action sheet（不用松手）
-       └─ 0.35s 内松手 ─────────→ 也弹 action sheet
-```
-
-`menuToken` 是取消机制：每次状态切换 `++`，延迟 block 里对不上号就放弃。
-改时序时这行别丢，否则会出现"拖完还弹菜单"。
-
-**底部三击解锁**：`LAContext` 走 `LAPolicyDeviceOwnerAuthentication`（Face ID 或密码）。
-密码都没设时（`LAErrorPasscodeNotSet`）直接放行。解锁状态只在内存里，
-重启 LiveContainer 自动上锁。
-
-**原生搜索镜像**：监听 `UITextFieldTextDidChangeNotification`，判断这个 textField
-不是自己的、类名含 `Search`、且自己的搜索栏是隐藏的，才把文字同步进来。
-
----
-
-## 8. 常见二开目标 → 改哪里
-
-| 想做的事 | 改哪里 | 注意 |
-|---|---|---|
-| 支持 6 列 / 自适应列数 | `sizeForItemAtIndexPath` + `showSettings` 里的 `@[@4,@5]` | 同时改 `LGColumns` 的合法值判断；iPad 留白问题就是这里按屏宽均分导致的 |
-| 改图标大小 / 圆角 | `LGCell layoutSubviews` | `size * 0.2237` 是 iOS 圆角比例 |
-| 调长按手感 | `longPress.minimumPressDuration` + `handleLongPress` 里的 `0.35` 和 `6` | 也是 `docs/TESTING.md` 的验收项 |
-| 背景遮罩透明度可调 | `loadView` 里 `dimView` 的 `alpha:0.35` + `showSettings` 加选项 | 需要新 defaults 键 |
-| 加排序方式（名称/安装时间） | `LGReadApps` 末尾的 `sortUsingComparator` | 安装时间可用 `.app` 目录的 creationDate |
-| 长按菜单加一项 | `showActionsForEntry` | 卸载项对共享应用是隐藏的，别破坏这个判断 |
-| 换空状态文案 / 加引导 | `loadView` 里 `self.empty` | |
-| 想把顶部按钮加回来 | v25 已删除；要恢复就在 `loadView` 建 `UIStackView`，并把 `viewDidLayoutSubviews` 里 `search` 的 y 改回 `top+40`、`headerHeight` 加回 40 |
-| 改启动方式（不走 URL） | `didSelectItemAtIndexPath` | 上游说明：内存模型调不到，只能走 `livecontainer-launch` URL |
-| 兼容新版 LiveContainer | `LGHost` 的版本门禁 + `LGFindList` 的页面识别 | 先看日志里的 view hierarchy dump |
-
----
-
-## 9. 硬约束（破坏这些会出事）
-
-1. **只允许交换 `UIViewController` 的 `viewWillAppear:` / `viewDidLayoutSubviews` 两个外观回调**
-   （用于首帧前挂载）。不抢 key window、不挂全局手势、不改宿主的业务方法——
-   这是和 LCFloatingMenu 共存的前提。
-2. **`LGPassView.hitTest` 必须继续穿透**（返回 nil），否则宿主页面点不动。
-3. **覆盖层必须铺满 `host.view`**，包括标签栏毛玻璃下方；只盖安全区会透出原生行。
-4. **`LGStateFor` 是唯一真源，模糊情况必须 fail-closed。** 宁可少显示一个应用，
-   也不能给用户一个会启动错应用的图标。
-5. **不注入、不重签、不改原始 IPA。**
-6. **不引入第三方库**（AGPL 兼容性 + 插件体积）。只链接系统框架，
-   `verify_macho.py` 会卡这个。
-7. **日志里不写应用名、bundle id、容器路径。** 插件日志是用户会导出分享的。
-
----
-
-## 10. 调试
-
-| 手段 | 怎么做 |
+| 功能 | 代码入口 |
 |---|---|
-| 插件日志 | `Library/Logs/LCGridLayout.log`，或在「长按悬浮按钮 → 导出调试日志」 |
-| 确认加载 | 日志第一行必须是 `Host gate passed: LiveContainer <版本> ...; LCGridLayout_vNN.dylib loaded` |
-| 确认挂载 | 必须有 `Mounted on native app-list hosting controller after N ms`；只有第一行不算成功 |
-| 没挂上 | 等 6 秒，日志会附 view hierarchy dump，改 `LGFindList` 前先看它 |
-| 图标不出来 | 日志里搜 `Host icon provider failed`，说明宿主接口签名变了 |
-| 启动没反应 | 日志里 `Native launch URL accepted/rejected`；accepted 只代表 URL 被接收，不代表来宾起来了 |
+| 图标大小 | LGClampedIconScale / LGIconSide；LGCell.layoutSubviews；sizeForItemAtIndexPath；updateIconLayout |
+| 大小和外观设置 | LGSheetController 的 settingCardWithTitle、iconScaleChanged、appearanceChanged；handleSheetAction:value: |
+| 外观应用 | LGPreferredAppearance / applyAppearance；控制器 overrideUserInterfaceStyle，不改 window 或宿主 |
+| 单应用定制 | LGCustomizationKey / LGCustomization / LGSaveCustomization；renameEntry、saveCustomIcon、resetCustomization |
+| 相册流程 | chooseImageForEntry:retries:；entry=nil 表示背景；picker 回调捕获本次 entry，取消不写入 |
+| 最终图标与补全 | LGRenderedIconCache / LGIconResourceRevision / configureIconForEntry；requestIconForEntry → scheduleNextIcon → generateIconForEntry；按需生成、按 key 丢弃旧回调 |
+| 三击解锁 | footerTapped → LGNextTapCount → requestHiddenUnlock；LAContext 防重入 |
+| 导航手势 | lgAdoptHostDoubleTaps 跳过整个插件视图且只匹配恰好双击；shouldReceiveTouch 拒绝插件区域 |
+| 触觉请求与诊断 | LGHaptics / LGInteractionFeedback；懒加载保留的 Core Haptics、绑定视图的 UIKit 回退、设置双测试入口 |
+| 原生同步 | LGNativeCustomization / LGNativeCustomizationKey / LGInstallNativeCustomizationHooks；实际 Info.plist 身份校验，每个定制对象路径只读一次 |
+| 多空间 | LGNormalizeSpaces / LGMoveSpaceApp / LGTransferSpaceApp；rebuildSpaces / updateVisibleSpaces / spaceDragTick / finishSpaceDragCancelled: |
+| 冷启动模式 | LGSessionNativeMode，仅进程内变量；启动移除旧 LCGridLayout.nativeList 偏好 |
+| 隐藏解锁状态 | LGSessionHiddenUnlocked，仅进程内变量；认证后设置，页面 refresh 读取，重启清空 |
 
-日志上限 128KB，超了直接重写（不是追加），所以复现问题要**先清空再看**。
+## 持久化
 
----
+标准 NSUserDefaults：
 
-## 11. 提交前自检
+- LCGridLayout.spaces：按左→右保存 `{id, apps}` 字典数组，apps 使用 LGCustomizationKey；主空间 ID 恒为 home，其他为 UUID。最多左 2 + 主 + 右 2；不保存当前页，进程内用 LGSessionSpaceID。
+- LCGridLayout.columns：4/5；LCGridLayout.showNames：名称显隐。
+- LCGridLayout.compactTop：顶部间距；LCGridLayout.order：文件夹顺序。
+- LCGridLayout.iconScale：默认 1，范围 0.75–1.25，滑条中点为 1。
+- LCGridLayout.appearance：0 跟随系统、1 浅色、2 深色，非法值回退系统。
+- LCGridLayout.customizations：按 local/shared、bundle id、folder 组合标识，记录可选 name 和 icon 文件名。绝不能写到 Info.plist 或改变启动 folder/container。
+- LCGridLayout.titleX / titleFont：沿用分支的标题测量缓存。
 
-```bash
-python3 scripts/lint.py     # 括号、@end、CRLF、VERSION
-```
+文件：Library/Application Support/LCGridLayout/background.jpg；Icons/<随机 UUID>.png 为 512px 自定义图标。只允许该目录中的单层 PNG 文件名。原子写入新图标后更新映射，再清旧文件；恢复一项时保留另一项；从网格卸载时清理对应定制。
 
-CI 的 `Guard` 还会查：LICENSE 未被改、没有 `.dylib`/`.ipa`/证书进仓库、
-README 保留上游链接与 AGPL 声明、`docs/FORK.md` 存在。
+可丢弃缓存：Library/Caches/LCGridLayout/RenderedIcons-v1/<SHA256>.png，只包含最终渲染图；不保存自定义源图的额外副本。串行后台队列处理 ImageIO 编码、原子写入和容量清理（512 个文件 / 64MiB）。系统可清理该目录，届时按需重新生成。
 
-改了功能就在 `docs/FORK.md` 的表格里追加一行——AGPL 要求标注修改，
-而且三个月后你会需要它。
+## 交互与性能约束
+
+- 所有 UI 在主线程；没有把 UIKit 图标生成器挪到后台。每个图标请求完成后延迟 16ms 再处理下一项，避免同一时刻提交全部应用。NSCache countLimit=150、totalCostLimit=32MB，按解码像素估算成本。
+- 图标基准手机 64pt、iPad 76pt，最大不超过 cellWidth-8；名称行与 cell 高度同步变化。缓存中没有尺寸维度，拖动大小滑条不重建图标。
+- 缓存 key 包含稳定应用身份、图标版本/资源元数据指纹、有效外观、屏幕尺度、渲染版本/参数、LC/iOS 环境及自定义文件名/指纹；生成前后均校验当前 key。大小滑条改变视图尺寸，不改变源图渲染参数。
+- 三击是 UIButton 的 touchUpInside 计数，相邻点击 <=0.65 秒；不是挂在导航容器上的全局手势。底部高度至少 44pt；切模式、离开 App 标签和回前台清除未完成的计数。
+- 认证取消/失败后释放 pending context，可重新请求；不得为了灵敏度绕过设备认证。无设备密码时沿用基线的允许分支。
+- 长按只在菜单实际准备展示、成功开始空间拖动、设置长按识别时请求振动；不要每次 Changed 都振动。系统振动设置与硬件能力由用户控制。
+- 自定义名称只影响展示/搜索/默认名称排序，启动仍使用原 folder/container。图片只保存在插件目录，默认中心裁切，不增加第三方裁图依赖。
+
+## 测试说明
+
+scripts/test_regressions.py 从源文件提取实际函数及原生 hook，用 macOS Foundation、内存 defaults 和假的 LCAppInfo/UIImage 测试几何、时序、外观、定制隔离、ABI 检查、原生恢复/失图回退/不写应用包。scripts/test_haptics.py 提取真实 LGHaptics 类，通过 API 测试替身检查异步启动、合并、中断重启、错误回退、前台和过期保护。scripts/test_spaces.py 提取真实空间函数，验证归一化、迁移、左右上限、跨页移动、延后空页删除、取消快照、隐藏/安装/卸载、损坏数据修复，并跑 20,000 次随机移动及 plist 往返。以上均不验证 iOS UI 或实际硬件。
+
+本地可额外运行 clang 静态分析（目标 arm64-apple-ios15.0、iPhoneOS SDK、ARC、blocks）。行为变化同时更新 README、INSTALL、TESTING 和 FORK。新增日志不要输出应用名、bundle id、容器路径或用户输入的名称。
+
+scripts/test_icon_cache.py 使用真实 Foundation/ImageIO 执行提取的缓存类、文件指纹与绑定/生成方法；UIKit 为替身，所有文件在临时目录。覆盖 PNG 透明像素往返、全新内存/entry 的磁盘命中且不再生成、共享内存、深浅/尺度/版本隔离、损坏回退、换图/恢复/丢图、渲染失败与过期请求、容量及目录边界，不验证设备像素或动画。
+
+## 0.0.6 实现注意事项
+
+- 删除 LGFastIcon 路径。首次显示仅可使用自定义图、已完成的内存/磁盘图或中性占位，不能先取未经主题处理的包 PNG。原生 LCAppIconLight/Dark.png 可能由 hasBorder:YES 生成，网格保持 NO，不能共用。
+- LGEntry 懒计算资源指纹，仅对需要显示的应用扫描根目录图标资源、Info.plist 中的图标声明以及 .icon 包的叶文件元数据；不读取 Assets.car 全量内容。不把 LC 自产图标/LCAppInfo.plist 或非图标 Info 字段变更作为失效依据。
+- 附着 window 后解析有效外观；主队列生成前用 performAsCurrentTraitCollection 显式设置 traits。主题变化只重新绑定可见图标，不全表 reload；原图保留到新图就绪，换图使用真正 cross-dissolve，重用取消旧动画。
+- NSCache 是进程共享的。磁盘只接受 64 位十六进制文件名、完整 PNG、单边 <=1024px、文件 <=4MiB；ImageIO 解码后按像素计内存成本。自定义图仍来自已有 Application Support 文件。
+- 每个排队请求重新查当前 entry、可见 cell 的期望 key、图标资源及外观。生成失败保持已有图/占位并抑制循环重试，下拉刷新可重试；换图/恢复自然更换 key，不能全局清空正确图。
+- 不改变首帧挂载、轮询或 hook 范围；没有同步生成全库。首屏按需读小 PNG 仍有 IO/解码成本；首次无缓存要逐项生成，不承诺所有情形零过渡或端到端性能已验证。
+
+## 0.0.4 实现注意事项
+
+- Core Haptics 引擎与播放器保留到进程结束，懒加载避免增加冷启动初始化；playsHapticsOnly/autoShutdownEnabled 在启动前设置。不调用 AVAudioSession.setCategory，也不使用未公开的振动 ID。系统回调切回主队列管理状态；重置后丢弃播放器，下次交互重建；超过 0.5 秒或离开前台的待发脉冲丢弃。
+- UIKit 回退生成器按视图关联保留；iOS 17.5+ 使用 feedbackGeneratorWithStyle:forView:，旧系统用 initWithStyle:。两种触觉 API 成功都不能证明物理输出。
+- 原生 getter 只查询已定制的安装目录；为兼容 Use LC Bundle ID，身份从实际 Info.plist 读取并按对象路径缓存。原始 cachedIcon 不改，动态色内存缓存按自定义图片变更失效；图片另外用最多 32MB 的 NSCache 保存。文件损坏/缺失回退原 IMP。
+- 不强制刷新 SwiftUI 已创建模型，修改后给一次重启刷新提示。原生 name getter 会影响所有读取它的宿主展示，包括搜索/部分 JIT 提示；禁止 URL 参数分隔字符防止宿主未转义路径被破坏。既有不兼容名称只保留网格显示。
+- 核对的 LC 源码：LiveContainer/LiveContainer b0f53e8934df325970e9b6ff52932a43b585c424；这不是对用户“最新版”二进制的等价验证。
+
+## 0.0.5 实现注意事项
+
+- 单个水平分页 UIScrollView，内部各空间一个纵向 UICollectionView；self.collection 始终表示当前空间（搜索时为 search）。数据源必须调用 entriesForCollection:，不能用全局 filtered 当作当前页。filtered 用于全局搜索和总计数。
+- normalized spaces 是不可变快照，模型函数只返回新数组。拖动前保留完整快照，跨页期间允许临时空页；松手 normalize + saveOrder，一次保存空间及全部页的扁平顺序。取消恢复快照，不持久化中间状态。主空间从不删除。
+- refresh 读取 LGReadApps(YES) 构建完整身份集合，再按本次解锁状态构建可见 entries；只在已解锁列表上显示/搜索。隐藏应用仍在 knownKeys，不能因为不可见而删除其空间。
+- 仅与 pager.bounds 相交的页加入 loadedSpaces，其余数据源返回 0 个单元格。卸载离屏单元格时暂存纵向偏移，回页时恢复。数据变更先 reload 发布计数，再改页框/偏移，避免 UIKit 取旧索引。
+- 长按菜单保留原有 0.3s 识别 / 0.35s 停留逻辑；移动 >6pt 开始快照拖动。取消 UICollectionView 内置单页 interactive movement，统一由 spaceDragTick 操作空间模型，避免跨 collection 时丢失手势。
+- 快照跟随每次触摸；重排、边缘检测及纵向自动滚动最多 20Hz，timer 放 common modes。水平边缘 28pt，停留 0.55s 翻页；使用 UIScrollView 动画完成回调控制下一次重排，1s 超时对齐恢复。上下边缘 36pt，每 tick 滚动 12pt。
+- 拖动中的空页不删除；已有长页落位选择手指附近单元格，避免跨页后直接落到不可见的末尾。搜索中不允许拖动；切后台、模式/标签、尺寸变化或落到网格外时取消并还原。
+- 不增加 hooks，不改启动 URL、容器、原生名称图标接口、三击认证或触觉实现。页面切换本身不额外发振动。不要宣称真机翻页、自动滚动或冷启动性能通过，直到有真实观察。

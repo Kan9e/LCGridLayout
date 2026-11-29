@@ -67,6 +67,13 @@ jobs:
       - name: 源码静态检查
         run: python3 scripts/lint.py
 
+      - name: 逻辑回归检查
+        run: |
+          python3 scripts/test_regressions.py
+          python3 scripts/test_haptics.py
+          python3 scripts/test_spaces.py
+          python3 scripts/test_icon_cache.py
+
       - name: 读取版本
         id: ver
         run: |
