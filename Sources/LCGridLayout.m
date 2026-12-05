@@ -634,20 +634,48 @@ static void LGCollectSearchFields(UIView *view, UIView *skip, NSMutableArray<NSV
 
     [self.view endEditing:YES];
 
-    [UIApplication.sharedApplication openURL:url
-                                     options:@{}
-                           completionHandler:^(BOOL success) {
-        LGLog([NSString stringWithFormat:
-               @"Launch diagnostic: openURL completion success=%@ url=%@",
-               success ? @"YES" : @"NO",
-               url.absoluteString ?: @"(nil)"]);
+    Class sharedUtils = NSClassFromString(@"LCSharedUtils");
+    SEL launchSelector = NSSelectorFromString(@"launchToGuestAppWithURL:");
 
-        if (!success) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [self showError:@"系统拒绝了启动请求。请改用原生列表，并查看 LCGridLayout.log。"];
-            });
-        }
-    }];
+    if (!sharedUtils || ![sharedUtils respondsToSelector:launchSelector]) {
+        LGLog(@"Launch diagnostic: LCSharedUtils.launchToGuestAppWithURL: unavailable");
+        [self showError:@"LiveContainer 没有提供内部启动接口，无法直接启动应用。"];
+        return;
+    }
+
+    NSMethodSignature *signature =
+        [sharedUtils methodSignatureForSelector:launchSelector];
+
+    if (!signature || signature.numberOfArguments != 3) {
+        LGLog(@"Launch diagnostic: invalid internal launch method signature");
+        [self showError:@"LiveContainer 内部启动接口格式不匹配。"];
+        return;
+    }
+
+    NSInvocation *invocation =
+        [NSInvocation invocationWithMethodSignature:signature];
+
+    invocation.target = sharedUtils;
+    invocation.selector = launchSelector;
+
+    NSURL *launchURL = url;
+    [invocation setArgument:&launchURL atIndex:2];
+
+    LGLog(@"Launch diagnostic: calling LCSharedUtils directly, URL=%@",
+          url.absoluteString);
+
+    [invocation invoke];
+
+    BOOL accepted = NO;
+    [invocation getReturnValue:&accepted];
+
+    LGLog([NSString stringWithFormat:
+           @"Launch diagnostic: direct internal launch returned %@",
+           accepted ? @"YES" : @"NO"]);
+
+    if (!accepted) {
+        [self showError:@"LiveContainer 内部启动接口没有接受请求。"];
+    }
 
 }
 - (void)showError:(NSString *)message {
