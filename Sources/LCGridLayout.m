@@ -576,27 +576,79 @@ static void LGCollectSearchFields(UIView *view, UIView *skip, NSMutableArray<NSV
         [self refresh];
         return;
     }
+
+    // Diagnostic only: inspect the host URL registration and the scheme
+    // selected by LiveContainer. The launch route itself remains unchanged.
+    NSDictionary *mainInfo = NSBundle.mainBundle.infoDictionary ?: @{};
+    NSMutableArray<NSString *> *registeredSchemes = [NSMutableArray new];
+    id urlTypes = mainInfo[@"CFBundleURLTypes"];
+
+    if ([urlTypes isKindOfClass:NSArray.class]) {
+        for (id type in (NSArray *)urlTypes) {
+            if (![type isKindOfClass:NSDictionary.class]) continue;
+
+            id schemes = type[@"CFBundleURLSchemes"];
+            if (![schemes isKindOfClass:NSArray.class]) continue;
+
+            for (id item in (NSArray *)schemes) {
+                if ([item isKindOfClass:NSString.class]) {
+                    [registeredSchemes addObject:item];
+                }
+            }
+        }
+    }
+
     NSString *scheme = LGGet(NSClassFromString(@"LCUtils"), @"appUrlScheme");
+
+    LGLog([NSString stringWithFormat:
+           @"Launch diagnostic: mainBundle=%@ registeredURLSchemes=%@ LCUtils.appUrlScheme=%@",
+           NSBundle.mainBundle.bundleIdentifier ?: @"(nil)",
+           registeredSchemes,
+           [scheme isKindOfClass:NSString.class] ? scheme : @"(nil/non-string)"]);
+
     if (![scheme isKindOfClass:NSString.class] || scheme.length == 0) {
         LGLog(@"Launch refused: no native URL scheme");
         [self showError:@"LiveContainer 没有提供启动用的 URL scheme，无法从这个网格启动应用。请改用原生列表。"];
         return;
     }
+
     NSURLComponents *components = [NSURLComponents new];
     components.scheme = scheme;
     components.host = @"livecontainer-launch";
-    components.queryItems = @[[NSURLQueryItem queryItemWithName:@"bundle-name" value:entry.folder]];
+    components.queryItems = @[
+        [NSURLQueryItem queryItemWithName:@"bundle-name" value:entry.folder]
+    ];
+
     NSURL *url = components.URL;
-    if (!url) return;
+
+    if (!url) {
+        LGLog(@"Launch diagnostic: failed to construct URL");
+        return;
+    }
+
+    LGLog([NSString stringWithFormat:
+           @"Launch diagnostic: targetFolder=%@ targetBundleID=%@ generatedURL=%@",
+           entry.folder ?: @"(nil)",
+           entry.bundleId ?: @"(nil)",
+           url.absoluteString ?: @"(nil)"]);
+
     [self.view endEditing:YES];
-    [UIApplication.sharedApplication openURL:url options:@{} completionHandler:^(BOOL success) {
-        LGLog(success ? @"Native launch URL accepted (guest launch outcome not asserted)" : @"Native launch URL rejected");
+
+    [UIApplication.sharedApplication openURL:url
+                                     options:@{}
+                           completionHandler:^(BOOL success) {
+        LGLog([NSString stringWithFormat:
+               @"Launch diagnostic: openURL completion success=%@ url=%@",
+               success ? @"YES" : @"NO",
+               url.absoluteString ?: @"(nil)"]);
+
         if (!success) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 [self showError:@"系统拒绝了启动请求。请改用原生列表，并查看 LCGridLayout.log。"];
             });
         }
     }];
+
 }
 - (void)showError:(NSString *)message {
     if (self.presentedViewController) return;
