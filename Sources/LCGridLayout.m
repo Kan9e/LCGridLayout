@@ -344,13 +344,8 @@ static void LGCollectSearchFields(UIView *view, UIView *skip, NSMutableArray<NSV
     [manage setImage:[UIImage systemImageNamed:@"arrow.uturn.backward"] forState:UIControlStateNormal];
     [manage setTitle:@" 恢复原生" forState:UIControlStateNormal];
     [manage addTarget:self action:@selector(showNative) forControlEvents:UIControlEventTouchUpInside];
-    UIButton *settings = [UIButton buttonWithType:UIButtonTypeSystem];
-    [settings setImage:[UIImage systemImageNamed:@"slider.horizontal.3"] forState:UIControlStateNormal];
-    [settings setTitle:@" 网格设置" forState:UIControlStateNormal];
-    [settings addTarget:self action:@selector(showSettings) forControlEvents:UIControlEventTouchUpInside];
-    self.bar = [[UIStackView alloc] initWithArrangedSubviews:@[manage, [UIView new], settings]];
-    self.bar.spacing = 8;
-    [self.panel addSubview:self.bar];
+    self.bar = [UIView new];
+    self.bar.hidden = YES;
     self.search = [UISearchBar new];
     self.search.searchBarStyle = UISearchBarStyleMinimal;
     self.search.placeholder = @"搜索应用";
@@ -377,15 +372,21 @@ static void LGCollectSearchFields(UIView *view, UIView *skip, NSMutableArray<NSV
     self.empty.textAlignment = NSTextAlignmentCenter;
     self.collection.backgroundView = self.empty;
     [self.panel addSubview:self.collection];
-    self.returnButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    UIButtonConfiguration *config = [UIButtonConfiguration filledButtonConfiguration];
-    config.title = @"返回网格";
-    config.image = [UIImage systemImageNamed:@"square.grid.3x3.fill"];
-    config.imagePadding = 8;
-    config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
-    self.returnButton.configuration = config;
-    [self.returnButton addTarget:self action:@selector(showGrid) forControlEvents:UIControlEventTouchUpInside];
+    self.returnButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.returnButton.backgroundColor = [UIColor colorWithRed:0.0 green:0.48 blue:1.0 alpha:1.0];
+    self.returnButton.tintColor = UIColor.whiteColor;
+    self.returnButton.layer.cornerRadius = 28;
+    self.returnButton.clipsToBounds = YES;
+    self.returnButton.imageView.contentMode = UIViewContentModeScaleAspectFit;
+    self.returnButton.accessibilityLabel = @"切换布局，长按打开设置";
+    [self.returnButton addTarget:self action:@selector(toggleLayout) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.returnButton];
+
+    UILongPressGestureRecognizer *buttonLongPress =
+        [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleFloatingButtonLongPress:)];
+    buttonLongPress.minimumPressDuration = 0.4;
+    buttonLongPress.cancelsTouchesInView = YES;
+    [self.returnButton addGestureRecognizer:buttonLongPress];
     self.longPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleLongPress:)];
     self.longPress.minimumPressDuration = 0.3;
     [self.collection addGestureRecognizer:self.longPress];
@@ -466,25 +467,43 @@ static void LGCollectSearchFields(UIView *view, UIView *skip, NSMutableArray<NSV
     self.panel.frame = self.view.bounds;
     self.backgroundView.frame = self.panel.bounds;
     self.dimView.frame = self.panel.bounds;
-    self.bar.frame = CGRectMake(16, top, MAX(0,w-32), 40);
-    self.search.frame = CGRectMake(4, top+40, MAX(0,w-8), 48);
+    self.search.frame = CGRectMake(4, top, MAX(0,w-8), 48);
     CGFloat footerHeight = MAX(24, self.footer.font.lineHeight + 2);
     CGFloat footerGap = 14;
     self.footer.frame = CGRectMake(0, MAX(0, h-safe.bottom-footerHeight-footerGap), w, footerHeight);
-    CGFloat headerHeight = 40 + (hasNativeTopSearch ? 8 : 48);
+    CGFloat headerHeight = hasNativeTopSearch ? 8 : 48;
     CGRect frame = CGRectMake(0, top+headerHeight, w, MAX(0, h-top-headerHeight-safe.bottom-footerHeight-footerGap-2));
     BOOL resized = !CGSizeEqualToSize(self.collection.bounds.size, frame.size);
     self.collection.frame = frame;
-    self.returnButton.frame = CGRectMake(MAX(8,w-150), MAX(0,h-safe.bottom-54), 138, 44);
+    self.returnButton.frame = CGRectMake(MAX(8,w-safe.right-68), MAX(8,h-safe.bottom-68), 56, 56);
     if (resized) [self.collection.collectionViewLayout invalidateLayout];
 }
 - (void)applyMode {
     self.panel.hidden = self.nativeMode;
-    self.returnButton.hidden = !self.nativeMode;
+
+    UIImage *icon = [UIImage systemImageNamed:
+        self.nativeMode ? @"square.grid.3x3.fill" : @"list.bullet"];
+
+    [self.returnButton setImage:icon forState:UIControlStateNormal];
+    self.returnButton.hidden = NO;
+
     [NSUserDefaults.standardUserDefaults setBool:self.nativeMode forKey:LGNative];
 }
 - (void)showNative { [self.view endEditing:YES]; self.nativeMode = YES; [self applyMode]; }
 - (void)showGrid { self.nativeMode = NO; [self applyMode]; [self refresh]; }
+- (void)toggleLayout {
+    if (self.nativeMode) {
+        [self showGrid];
+    } else {
+        [self showNative];
+    }
+}
+
+- (void)handleFloatingButtonLongPress:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state == UIGestureRecognizerStateBegan) {
+        [self showSettings];
+    }
+}
 - (void)refresh {
     self.entries = LGReadApps(self.hiddenUnlocked);
     // Keep the icon cache: clearing it forced every icon to be regenerated on each
@@ -859,8 +878,8 @@ LGLog([NSString stringWithFormat:
         return;
     }
     UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
-    share.popoverPresentationController.sourceView = self.bar;
-    share.popoverPresentationController.sourceRect = self.bar.bounds;
+    share.popoverPresentationController.sourceView = self.returnButton;
+    share.popoverPresentationController.sourceRect = self.returnButton.bounds;
     [self presentViewController:share animated:YES completion:nil];
 }
 
@@ -1170,8 +1189,8 @@ LGLog([NSString stringWithFormat:
     }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"恢复原生列表" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { [self showNative]; }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    sheet.popoverPresentationController.sourceView = self.bar;
-    sheet.popoverPresentationController.sourceRect = self.bar.bounds;
+    sheet.popoverPresentationController.sourceView = self.returnButton;
+    sheet.popoverPresentationController.sourceRect = self.returnButton.bounds;
     [self presentViewController:sheet animated:YES completion:nil];
 }
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
