@@ -633,6 +633,107 @@ static void LGCollectSearchFields(UIView *view, UIView *skip, NSMutableArray<NSV
            url.absoluteString ?: @"(nil)"]);
 
     [self.view endEditing:YES];
+    // Follow LiveContainer's native multitasking decision.
+    Class appInfoClass = NSClassFromString(@"LCAppInfo");
+    SEL initSelector = NSSelectorFromString(@"initWithBundlePath:");
+    SEL classicSelector = NSSelectorFromString(@"defaultClassicMode");
+    SEL specifiedSelector = NSSelectorFromString(@"multitaskSpecified");
+    SEL jitSelector = NSSelectorFromString(@"isJITNeeded");
+    SEL is32bitSelector = NSSelectorFromString(@"is32bit");
+
+    if (appInfoClass &&
+        [appInfoClass instancesRespondToSelector:initSelector]) {
+
+        id appInfo = ((id (*)(id, SEL, id))objc_msgSend)(
+            [appInfoClass alloc], initSelector, entry.url.path);
+
+        if (appInfo &&
+            [appInfo respondsToSelector:classicSelector] &&
+            [appInfo respondsToSelector:specifiedSelector] &&
+            [appInfo respondsToSelector:jitSelector] &&
+            [appInfo respondsToSelector:is32bitSelector]) {
+
+            NSUInteger classicMode =
+                ((NSUInteger (*)(id, SEL))objc_msgSend)(appInfo, classicSelector);
+
+            NSInteger multitaskSpecified =
+                ((NSInteger (*)(id, SEL))objc_msgSend)(appInfo, specifiedSelector);
+
+            BOOL jitNeeded =
+                ((BOOL (*)(id, SEL))objc_msgSend)(appInfo, jitSelector);
+
+            BOOL is32bit =
+                ((BOOL (*)(id, SEL))objc_msgSend)(appInfo, is32bitSelector);
+
+            NSString *dataUUID = LGGet(appInfo, @"dataUUID");
+            NSString *displayName = LGGet(appInfo, @"displayName");
+
+            BOOL globalMultitask =
+                [NSUserDefaults.standardUserDefaults boolForKey:@"LCLaunchInMultitaskMode"];
+
+            BOOL shouldMultitask =
+                classicMode == 0 &&
+                (multitaskSpecified == 2 ||
+                 (multitaskSpecified == 0 && globalMultitask));
+
+            LGLog([NSString stringWithFormat:
+                @"Multitask decision: classicMode=%lu specified=%ld global=%@ jit=%@ 32bit=%@",
+                (unsigned long)classicMode,
+                (long)multitaskSpecified,
+                globalMultitask ? @"YES" : @"NO",
+                jitNeeded ? @"YES" : @"NO",
+                is32bit ? @"YES" : @"NO"]);
+
+            if (@available(iOS 16.0, *)) {
+                if (shouldMultitask &&
+                    !jitNeeded &&
+                    !is32bit &&
+                    [dataUUID isKindOfClass:NSString.class] &&
+                    dataUUID.length > 0 &&
+                    [displayName isKindOfClass:NSString.class] &&
+                    displayName.length > 0) {
+
+                    Class lcUtils = NSClassFromString(@"LCUtils");
+                    SEL multitaskSelector =
+                        NSSelectorFromString(@"launchMultitaskGuestApp:completionHandler:");
+
+                    id liveProcess = LGGet(lcUtils, @"liveProcessBundleIdentifier");
+
+                    NSMethodSignature *mtSignature =
+                        [lcUtils methodSignatureForSelector:multitaskSelector];
+
+                    if (lcUtils &&
+                        liveProcess &&
+                        mtSignature &&
+                        mtSignature.numberOfArguments == 4) {
+
+                        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+                        [defaults setObject:entry.folder forKey:@"selected"];
+                        [defaults setObject:dataUUID forKey:@"selectedContainer"];
+
+                        NSInvocation *mtInvocation =
+                            [NSInvocation invocationWithMethodSignature:mtSignature];
+
+                        mtInvocation.target = lcUtils;
+                        mtInvocation.selector = multitaskSelector;
+
+                        NSString *name = displayName;
+                        [mtInvocation setArgument:&name atIndex:2];
+
+                        void (^completionHandler)(NSNumber *, NSError *) = nil;
+                        [mtInvocation setArgument:&completionHandler atIndex:3];
+
+                        LGLog(@"Multitask launch: calling LCUtils.launchMultitaskGuestApp");
+
+                        [mtInvocation invoke];
+                        return;
+                    }
+
+                    LGLog(@"Multitask launch unavailable; falling back to internal URL launch");
+                }
+            }
+        }
+    }
 
     Class sharedUtils = NSClassFromString(@"LCSharedUtils");
     SEL launchSelector = NSSelectorFromString(@"launchToGuestAppWithURL:");
