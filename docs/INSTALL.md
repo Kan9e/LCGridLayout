@@ -8,9 +8,9 @@ LCGridLayout 安装与使用
 
 文件名：LCGridLayout_v24.1-yikeshu19.dylib
 
-SHA-256：新版本构建完成后补充。
+SHA-256：
 
-⸻
+b01ec4b05b181c7248128634dd021fea18983d22d3801a2831ebb17e44880ecb
 
 一、安装前确认
 
