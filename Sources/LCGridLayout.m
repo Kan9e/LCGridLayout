@@ -661,8 +661,9 @@ static void LGCollectSearchFields(UIView *view, UIView *skip, NSMutableArray<NSV
     NSURL *launchURL = url;
     [invocation setArgument:&launchURL atIndex:2];
 
-    LGLog(@"Launch diagnostic: calling LCSharedUtils directly, URL=%@",
-          url.absoluteString);
+LGLog([NSString stringWithFormat:
+       @"Launch diagnostic: calling LCSharedUtils directly, URL=%@",
+       url.absoluteString]);
 
     [invocation invoke];
 
