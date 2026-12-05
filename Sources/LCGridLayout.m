@@ -500,9 +500,22 @@ static void LGCollectSearchFields(UIView *view, UIView *skip, NSMutableArray<NSV
 }
 
 - (void)handleFloatingButtonLongPress:(UILongPressGestureRecognizer *)gesture {
-    if (gesture.state == UIGestureRecognizerStateBegan) {
-        [self showSettings];
+    if (gesture.state != UIGestureRecognizerStateBegan) return;
+
+    if (self.nativeMode) {
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:nil
+            message:@"如需进行设置，请先切换到宫格布局。"
+            preferredStyle:UIAlertControllerStyleAlert];
+
+        [alert addAction:[UIAlertAction actionWithTitle:@"知道了"
+            style:UIAlertActionStyleDefault
+            handler:nil]];
+
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
     }
+
+    [self showSettings];
 }
 - (void)refresh {
     self.entries = LGReadApps(self.hiddenUnlocked);
