@@ -344,13 +344,8 @@ static void LGCollectSearchFields(UIView *view, UIView *skip, NSMutableArray<NSV
     [manage setImage:[UIImage systemImageNamed:@"arrow.uturn.backward"] forState:UIControlStateNormal];
     [manage setTitle:@" 恢复原生" forState:UIControlStateNormal];
     [manage addTarget:self action:@selector(showNative) forControlEvents:UIControlEventTouchUpInside];
-    UIButton *settings = [UIButton buttonWithType:UIButtonTypeSystem];
-    [settings setImage:[UIImage systemImageNamed:@"slider.horizontal.3"] forState:UIControlStateNormal];
-    [settings setTitle:@" 网格设置" forState:UIControlStateNormal];
-    [settings addTarget:self action:@selector(showSettings) forControlEvents:UIControlEventTouchUpInside];
-    self.bar = [[UIStackView alloc] initWithArrangedSubviews:@[manage, [UIView new], settings]];
-    self.bar.spacing = 8;
-    [self.panel addSubview:self.bar];
+    self.bar = [UIView new];
+    self.bar.hidden = YES;
     self.search = [UISearchBar new];
     self.search.searchBarStyle = UISearchBarStyleMinimal;
     self.search.placeholder = @"搜索应用";
@@ -377,15 +372,21 @@ static void LGCollectSearchFields(UIView *view, UIView *skip, NSMutableArray<NSV
     self.empty.textAlignment = NSTextAlignmentCenter;
     self.collection.backgroundView = self.empty;
     [self.panel addSubview:self.collection];
-    self.returnButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    UIButtonConfiguration *config = [UIButtonConfiguration filledButtonConfiguration];
-    config.title = @"返回网格";
-    config.image = [UIImage systemImageNamed:@"square.grid.3x3.fill"];
-    config.imagePadding = 8;
-    config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
-    self.returnButton.configuration = config;
-    [self.returnButton addTarget:self action:@selector(showGrid) forControlEvents:UIControlEventTouchUpInside];
+    self.returnButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.returnButton.backgroundColor = [UIColor colorWithRed:0.0 green:0.48 blue:1.0 alpha:1.0];
+    self.returnButton.tintColor = UIColor.whiteColor;
+    self.returnButton.layer.cornerRadius = 28;
+    self.returnButton.clipsToBounds = YES;
+    self.returnButton.imageView.contentMode = UIViewContentModeScaleAspectFit;
+    self.returnButton.accessibilityLabel = @"切换布局，长按打开设置";
+    [self.returnButton addTarget:self action:@selector(toggleLayout) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.returnButton];
+
+    UILongPressGestureRecognizer *buttonLongPress =
+        [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleFloatingButtonLongPress:)];
+    buttonLongPress.minimumPressDuration = 0.4;
+    buttonLongPress.cancelsTouchesInView = YES;
+    [self.returnButton addGestureRecognizer:buttonLongPress];
     self.longPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleLongPress:)];
     self.longPress.minimumPressDuration = 0.3;
     [self.collection addGestureRecognizer:self.longPress];
@@ -466,25 +467,56 @@ static void LGCollectSearchFields(UIView *view, UIView *skip, NSMutableArray<NSV
     self.panel.frame = self.view.bounds;
     self.backgroundView.frame = self.panel.bounds;
     self.dimView.frame = self.panel.bounds;
-    self.bar.frame = CGRectMake(16, top, MAX(0,w-32), 40);
-    self.search.frame = CGRectMake(4, top+40, MAX(0,w-8), 48);
+    self.search.frame = CGRectMake(4, top, MAX(0,w-8), 48);
     CGFloat footerHeight = MAX(24, self.footer.font.lineHeight + 2);
     CGFloat footerGap = 14;
     self.footer.frame = CGRectMake(0, MAX(0, h-safe.bottom-footerHeight-footerGap), w, footerHeight);
-    CGFloat headerHeight = 40 + (hasNativeTopSearch ? 8 : 48);
+    CGFloat headerHeight = hasNativeTopSearch ? 8 : 48;
     CGRect frame = CGRectMake(0, top+headerHeight, w, MAX(0, h-top-headerHeight-safe.bottom-footerHeight-footerGap-2));
     BOOL resized = !CGSizeEqualToSize(self.collection.bounds.size, frame.size);
     self.collection.frame = frame;
-    self.returnButton.frame = CGRectMake(MAX(8,w-150), MAX(0,h-safe.bottom-54), 138, 44);
+    self.returnButton.frame = CGRectMake(MAX(8,w-safe.right-68), MAX(8,h-safe.bottom-68), 56, 56);
     if (resized) [self.collection.collectionViewLayout invalidateLayout];
 }
 - (void)applyMode {
     self.panel.hidden = self.nativeMode;
-    self.returnButton.hidden = !self.nativeMode;
+
+    UIImage *icon = [UIImage systemImageNamed:
+        self.nativeMode ? @"square.grid.3x3.fill" : @"list.bullet"];
+
+    [self.returnButton setImage:icon forState:UIControlStateNormal];
+    self.returnButton.hidden = NO;
+
     [NSUserDefaults.standardUserDefaults setBool:self.nativeMode forKey:LGNative];
 }
 - (void)showNative { [self.view endEditing:YES]; self.nativeMode = YES; [self applyMode]; }
 - (void)showGrid { self.nativeMode = NO; [self applyMode]; [self refresh]; }
+- (void)toggleLayout {
+    if (self.nativeMode) {
+        [self showGrid];
+    } else {
+        [self showNative];
+    }
+}
+
+- (void)handleFloatingButtonLongPress:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateBegan) return;
+
+    if (self.nativeMode) {
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:nil
+            message:@"如需进行设置，请先切换到宫格布局。"
+            preferredStyle:UIAlertControllerStyleAlert];
+
+        [alert addAction:[UIAlertAction actionWithTitle:@"知道了"
+            style:UIAlertActionStyleDefault
+            handler:nil]];
+
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+    }
+
+    [self showSettings];
+}
 - (void)refresh {
     self.entries = LGReadApps(self.hiddenUnlocked);
     // Keep the icon cache: clearing it forced every icon to be regenerated on each
@@ -576,27 +608,209 @@ static void LGCollectSearchFields(UIView *view, UIView *skip, NSMutableArray<NSV
         [self refresh];
         return;
     }
+
+    // Diagnostic only: inspect the host URL registration and the scheme
+    // selected by LiveContainer. The launch route itself remains unchanged.
+    NSDictionary *mainInfo = NSBundle.mainBundle.infoDictionary ?: @{};
+    NSMutableArray<NSString *> *registeredSchemes = [NSMutableArray new];
+    id urlTypes = mainInfo[@"CFBundleURLTypes"];
+
+    if ([urlTypes isKindOfClass:NSArray.class]) {
+        for (id type in (NSArray *)urlTypes) {
+            if (![type isKindOfClass:NSDictionary.class]) continue;
+
+            id schemes = type[@"CFBundleURLSchemes"];
+            if (![schemes isKindOfClass:NSArray.class]) continue;
+
+            for (id item in (NSArray *)schemes) {
+                if ([item isKindOfClass:NSString.class]) {
+                    [registeredSchemes addObject:item];
+                }
+            }
+        }
+    }
+
     NSString *scheme = LGGet(NSClassFromString(@"LCUtils"), @"appUrlScheme");
+
+    LGLog([NSString stringWithFormat:
+           @"Launch diagnostic: mainBundle=%@ registeredURLSchemes=%@ LCUtils.appUrlScheme=%@",
+           NSBundle.mainBundle.bundleIdentifier ?: @"(nil)",
+           registeredSchemes,
+           [scheme isKindOfClass:NSString.class] ? scheme : @"(nil/non-string)"]);
+
     if (![scheme isKindOfClass:NSString.class] || scheme.length == 0) {
         LGLog(@"Launch refused: no native URL scheme");
         [self showError:@"LiveContainer 没有提供启动用的 URL scheme，无法从这个网格启动应用。请改用原生列表。"];
         return;
     }
+
     NSURLComponents *components = [NSURLComponents new];
     components.scheme = scheme;
     components.host = @"livecontainer-launch";
-    components.queryItems = @[[NSURLQueryItem queryItemWithName:@"bundle-name" value:entry.folder]];
+    components.queryItems = @[
+        [NSURLQueryItem queryItemWithName:@"bundle-name" value:entry.folder]
+    ];
+
     NSURL *url = components.URL;
-    if (!url) return;
+
+    if (!url) {
+        LGLog(@"Launch diagnostic: failed to construct URL");
+        return;
+    }
+
+    LGLog([NSString stringWithFormat:
+           @"Launch diagnostic: targetFolder=%@ targetBundleID=%@ generatedURL=%@",
+           entry.folder ?: @"(nil)",
+           entry.bundleId ?: @"(nil)",
+           url.absoluteString ?: @"(nil)"]);
+
     [self.view endEditing:YES];
-    [UIApplication.sharedApplication openURL:url options:@{} completionHandler:^(BOOL success) {
-        LGLog(success ? @"Native launch URL accepted (guest launch outcome not asserted)" : @"Native launch URL rejected");
-        if (!success) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [self showError:@"系统拒绝了启动请求。请改用原生列表，并查看 LCGridLayout.log。"];
-            });
+    // Follow LiveContainer's native multitasking decision.
+    Class appInfoClass = NSClassFromString(@"LCAppInfo");
+    SEL initSelector = NSSelectorFromString(@"initWithBundlePath:");
+    SEL classicSelector = NSSelectorFromString(@"defaultClassicMode");
+    SEL specifiedSelector = NSSelectorFromString(@"multitaskSpecified");
+    SEL jitSelector = NSSelectorFromString(@"isJITNeeded");
+    SEL is32bitSelector = NSSelectorFromString(@"is32bit");
+
+    if (appInfoClass &&
+        [appInfoClass instancesRespondToSelector:initSelector]) {
+
+        id appInfo = ((id (*)(id, SEL, id))objc_msgSend)(
+            [appInfoClass alloc], initSelector, entry.url.path);
+
+        if (appInfo &&
+            [appInfo respondsToSelector:classicSelector] &&
+            [appInfo respondsToSelector:specifiedSelector] &&
+            [appInfo respondsToSelector:jitSelector] &&
+            [appInfo respondsToSelector:is32bitSelector]) {
+
+            NSUInteger classicMode =
+                ((NSUInteger (*)(id, SEL))objc_msgSend)(appInfo, classicSelector);
+
+            NSInteger multitaskSpecified =
+                ((NSInteger (*)(id, SEL))objc_msgSend)(appInfo, specifiedSelector);
+
+            BOOL jitNeeded =
+                ((BOOL (*)(id, SEL))objc_msgSend)(appInfo, jitSelector);
+
+            BOOL is32bit =
+                ((BOOL (*)(id, SEL))objc_msgSend)(appInfo, is32bitSelector);
+
+            NSString *dataUUID = LGGet(appInfo, @"dataUUID");
+            NSString *displayName = LGGet(appInfo, @"displayName");
+
+            BOOL globalMultitask =
+                [NSUserDefaults.standardUserDefaults boolForKey:@"LCLaunchInMultitaskMode"];
+
+            BOOL shouldMultitask =
+                classicMode == 0 &&
+                (multitaskSpecified == 2 ||
+                 (multitaskSpecified == 0 && globalMultitask));
+
+            LGLog([NSString stringWithFormat:
+                @"Multitask decision: classicMode=%lu specified=%ld global=%@ jit=%@ 32bit=%@",
+                (unsigned long)classicMode,
+                (long)multitaskSpecified,
+                globalMultitask ? @"YES" : @"NO",
+                jitNeeded ? @"YES" : @"NO",
+                is32bit ? @"YES" : @"NO"]);
+
+            if (@available(iOS 16.0, *)) {
+                if (shouldMultitask &&
+                    !jitNeeded &&
+                    !is32bit &&
+                    [dataUUID isKindOfClass:NSString.class] &&
+                    dataUUID.length > 0 &&
+                    [displayName isKindOfClass:NSString.class] &&
+                    displayName.length > 0) {
+
+                    Class lcUtils = NSClassFromString(@"LCUtils");
+                    SEL multitaskSelector =
+                        NSSelectorFromString(@"launchMultitaskGuestApp:completionHandler:");
+
+                    id liveProcess = LGGet(lcUtils, @"liveProcessBundleIdentifier");
+
+                    NSMethodSignature *mtSignature =
+                        [lcUtils methodSignatureForSelector:multitaskSelector];
+
+                    if (lcUtils &&
+                        liveProcess &&
+                        mtSignature &&
+                        mtSignature.numberOfArguments == 4) {
+
+                        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+                        [defaults setObject:entry.folder forKey:@"selected"];
+                        [defaults setObject:dataUUID forKey:@"selectedContainer"];
+
+                        NSInvocation *mtInvocation =
+                            [NSInvocation invocationWithMethodSignature:mtSignature];
+
+                        mtInvocation.target = lcUtils;
+                        mtInvocation.selector = multitaskSelector;
+
+                        NSString *name = displayName;
+                        [mtInvocation setArgument:&name atIndex:2];
+
+                        void (^completionHandler)(NSNumber *, NSError *) = nil;
+                        [mtInvocation setArgument:&completionHandler atIndex:3];
+
+                        LGLog(@"Multitask launch: calling LCUtils.launchMultitaskGuestApp");
+
+                        [mtInvocation invoke];
+                        return;
+                    }
+
+                    LGLog(@"Multitask launch unavailable; falling back to internal URL launch");
+                }
+            }
         }
-    }];
+    }
+
+    Class sharedUtils = NSClassFromString(@"LCSharedUtils");
+    SEL launchSelector = NSSelectorFromString(@"launchToGuestAppWithURL:");
+
+    if (!sharedUtils || ![sharedUtils respondsToSelector:launchSelector]) {
+        LGLog(@"Launch diagnostic: LCSharedUtils.launchToGuestAppWithURL: unavailable");
+        [self showError:@"LiveContainer 没有提供内部启动接口，无法直接启动应用。"];
+        return;
+    }
+
+    NSMethodSignature *signature =
+        [sharedUtils methodSignatureForSelector:launchSelector];
+
+    if (!signature || signature.numberOfArguments != 3) {
+        LGLog(@"Launch diagnostic: invalid internal launch method signature");
+        [self showError:@"LiveContainer 内部启动接口格式不匹配。"];
+        return;
+    }
+
+    NSInvocation *invocation =
+        [NSInvocation invocationWithMethodSignature:signature];
+
+    invocation.target = sharedUtils;
+    invocation.selector = launchSelector;
+
+    NSURL *launchURL = url;
+    [invocation setArgument:&launchURL atIndex:2];
+
+LGLog([NSString stringWithFormat:
+       @"Launch diagnostic: calling LCSharedUtils directly, URL=%@",
+       url.absoluteString]);
+
+    [invocation invoke];
+
+    BOOL accepted = NO;
+    [invocation getReturnValue:&accepted];
+
+    LGLog([NSString stringWithFormat:
+           @"Launch diagnostic: direct internal launch returned %@",
+           accepted ? @"YES" : @"NO"]);
+
+    if (!accepted) {
+        [self showError:@"LiveContainer 内部启动接口没有接受请求。"];
+    }
+
 }
 - (void)showError:(NSString *)message {
     if (self.presentedViewController) return;
@@ -677,8 +891,8 @@ static void LGCollectSearchFields(UIView *view, UIView *skip, NSMutableArray<NSV
         return;
     }
     UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
-    share.popoverPresentationController.sourceView = self.bar;
-    share.popoverPresentationController.sourceRect = self.bar.bounds;
+    share.popoverPresentationController.sourceView = self.returnButton;
+    share.popoverPresentationController.sourceRect = self.returnButton.bounds;
     [self presentViewController:share animated:YES completion:nil];
 }
 
@@ -988,8 +1202,8 @@ static void LGCollectSearchFields(UIView *view, UIView *skip, NSMutableArray<NSV
     }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"恢复原生列表" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { [self showNative]; }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    sheet.popoverPresentationController.sourceView = self.bar;
-    sheet.popoverPresentationController.sourceRect = self.bar.bounds;
+    sheet.popoverPresentationController.sourceView = self.returnButton;
+    sheet.popoverPresentationController.sourceRect = self.returnButton.bounds;
     [self presentViewController:sheet animated:YES completion:nil];
 }
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
